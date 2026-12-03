@@ -668,6 +668,8 @@ export const useBubbleChart = (
     props.showGradient ?? (scatterChart ? false : BubbleDefaults.showGradient)
   const centerColorForGradient =
     props.centerColorForGradient ?? BubbleDefaults.centerColorForGradient
+  const yAxisThickness =
+    axesAndRulesProps.yAxisThickness ?? AxesAndRulesDefaults.yAxisThickness
 
   const barAndLineChartsWrapperProps: BarAndLineChartsWrapperTypes = {
     chartType: chartTypes.BUBBLE,
@@ -677,6 +679,7 @@ export const useBubbleChart = (
     negativeStepHeight: yStepHeight,
     labelsExtraHeight,
     yAxisLabelWidth,
+    yAxisThickness,
     horizontal,
     rtl: false,
     shiftX: 0,

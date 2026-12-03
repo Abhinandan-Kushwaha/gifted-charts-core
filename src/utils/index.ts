@@ -155,6 +155,8 @@ const line = (pointA: number[], pointB: number[]): Iline => {
   }
 }
 
+export const round2Pts = (x: number) => Math.round((x + Number.EPSILON) * 100) / 100
+
 const controlPoint = (
   curvature: number,
   current: number[],
@@ -177,7 +179,7 @@ const controlPoint = (
   // The control point position is relative to the current point
   const x = current[0] + Math.cos(angle) * length
   const y = current[1] + Math.sin(angle) * length
-  return [x, y]
+  return [round2Pts(x), round2Pts(y)]
 }
 
 export const bezierCommand = (
@@ -190,7 +192,7 @@ export const bezierCommand = (
   const [cpsX, cpsY] = controlPoint(curvature, a[i - 1], a[i - 2], point)
   // end control point
   const [cpeX, cpeY] = controlPoint(curvature, point, a[i - 1], a[i + 1], true)
-  return `C${cpsX},${cpsY} ${cpeX},${cpeY} ${point[0]},${point[1]}`
+  return `C${cpsX},${cpsY} ${cpeX},${cpeY} ${round2Pts(point[0])},${round2Pts(point[1])}`
 }
 
 export const getSegmentString = (

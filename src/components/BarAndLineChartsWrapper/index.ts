@@ -79,7 +79,9 @@ export const useBarAndLineChartsWrapper = (
     allowFontScaling,
     xAxisLabelTexts,
     disableForeignObject,
-    principalCumulativeSpacing
+    principalCumulativeSpacing,
+    indexOffset,
+    batchSize
   } = props
 
   const {
@@ -411,9 +413,12 @@ export const useBarAndLineChartsWrapper = (
     chartType,
     containerHeightIncludingBelowXAxis,
     yAxisLabelWidth,
+    yAxisThickness,
     totalWidth,
     xAxisLabelsVerticalShift,
-    spacingArray: principalCumulativeSpacing
+    spacingArray: principalCumulativeSpacing,
+    indexOffset,
+    batchSize,
   }
 
   const actualContainerHeight =

@@ -923,6 +923,8 @@ export const useBarChart = (
       stackHighlightEnabled
     }
   }
+  const yAxisThickness =
+    axesAndRulesProps.yAxisThickness ?? AxesAndRulesDefaults.yAxisThickness
 
   const barAndLineChartsWrapperProps: BarAndLineChartsWrapperTypes = {
     chartType: chartTypes.BAR,
@@ -932,6 +934,7 @@ export const useBarChart = (
     negativeStepHeight: props.negativeStepHeight ?? stepHeight,
     labelsExtraHeight,
     yAxisLabelWidth,
+    yAxisThickness,
     horizontal,
     rtl,
     shiftX: props.shiftX ?? 0,

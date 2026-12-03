@@ -222,7 +222,13 @@ export const LineDefaults = {
   highlightEnabled: false,
   lowlightOpacity: 0.3,
   disableForeignObject: false,
-  alignVerticalLinesWithXValues: false
+  alignVerticalLinesWithXValues: false,
+  virtualisationEnabled: true,
+  minSizeToEnableVirtualisation: 600,
+  batchSize: 100,
+  onEndReachedThreshold: 600,
+  retainPrevCount: 80,
+  retainNextCount: 90,
 }
 
 // Bubble chart specific

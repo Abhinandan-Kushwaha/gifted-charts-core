@@ -398,6 +398,12 @@ export interface LineChartPropsType {
   spreadAreaOpacity?: number
   disableForeignObject?: boolean // https://github.com/Abhinandan-Kushwaha/react-native-gifted-charts/issues/1100
   alignVerticalLinesWithXValues?: boolean
+  virtualisationEnabled?: boolean
+  minSizeToEnableVirtualisation?: number
+  onEndReachedThreshold?: number
+  batchSize?: number
+  retainPrevCount?: number
+  retainNextCount?: number
 }
 
 export interface lineDataItem {
@@ -829,6 +835,18 @@ export type UseLineChartReturnType = {
     onStripPress: Function
   ) => void
   handleUnFocus: () => void
+  maxDataLength: number
+  indexOffset: number
+  setIndexOffset: (value: number) => void
+  virtualisationEnabled: boolean
+  minSizeToEnableVirtualisation: number
+  batchSize: number
+  onEndReachedThreshold: number
+  retainPrevCount: number
+  retainNextCount: number
+  currentMaxX: React.RefObject<number>
+  currentMinX: React.RefObject<number>
+  yAxisThickness: number
 } & Record<
   | 'curvature'
   | 'scrollX'

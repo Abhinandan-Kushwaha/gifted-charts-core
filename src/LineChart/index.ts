@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import {
   AxesAndRulesDefaults,
   LineDefaults,
@@ -25,6 +25,7 @@ import {
   getSecondaryDataWithOffsetIncluded,
   getSegmentString,
   indexOfFirstNonZeroDigit,
+  round2Pts,
   svgPath
 } from '../utils'
 import {
@@ -69,16 +70,20 @@ export const useLineChart = (
 
   let lastLineNumber = 1
 
-  if (props.secondaryData) {
-    lastLineNumber = 6667 // lastLineNumber is 6667 for a secondary line, so the index or key of the secondary line is 6666
-  }
-  if (props.data2) lastLineNumber = 2
-  if (props.data3) lastLineNumber = 3
-  if (props.data4) lastLineNumber = 4
-  if (props.data5) lastLineNumber = 5
-
-  if ((props.dataSet?.length ?? 0) > lastLineNumber)
+  if ((props.dataSet?.length ?? 0) > lastLineNumber) {
+    // dataSet gets prioritised over data2, data3... data5, secondaryData
     lastLineNumber = props.dataSet?.length ?? 0
+  }
+
+  else {
+    if (props.secondaryData) {
+      lastLineNumber = 6667 // lastLineNumber is 6667 for a secondary line, so the index or key of the secondary line is 6666
+    }
+    if (props.data2) lastLineNumber = 2
+    if (props.data3) lastLineNumber = 3
+    if (props.data4) lastLineNumber = 4
+    if (props.data5) lastLineNumber = 5
+  }
 
   const containsNegativeValue =
     (props.mostNegativeValue ?? 0) < 0 ||
@@ -849,7 +854,7 @@ export const useLineChart = (
   const secondaryMaxValue =
     props.secondaryYAxis?.maxValue ?? (secondaryMaxItem || maxValue)
   const getSecondaryY = (value: number): number =>
-    extendedContainerHeight - (value * containerHeight) / secondaryMaxValue
+    extendedContainerHeight - round2Pts((value * containerHeight) / secondaryMaxValue)
   const heightUptoXaxis = extendedContainerHeight - xAxisThickness
 
   const showValuesAsDataPointsText =
@@ -1056,6 +1061,38 @@ export const useLineChart = (
     )
   }
 
+
+  const addLeadingAndTrailingPathForAreaFillNew = (
+    initialPath: string,
+    value: number,
+    dataLength: number
+  ): string => {
+    return (
+      'M ' +
+      (initialSpacing + spacing * indexOffset) +
+      ',' +
+      heightUptoXaxis +
+      ' ' +
+      'L ' +
+      (initialSpacing + spacing * indexOffset) +
+      ',' +
+      getY(value) +
+      ' ' +
+      initialPath +
+      ' ' +
+      'L ' +
+      (initialSpacing + spacing * (Math.min(indexOffset + batchSize, dataLength) - 1)) +
+      ',' +
+      heightUptoXaxis +
+      ' ' +
+      'L ' +
+      (initialSpacing + spacing * indexOffset) +
+      ',' +
+      heightUptoXaxis +
+      ' '
+    )
+  }
+
   const getNextPoint = (
     data: lineDataItemNullSafe[],
     index: number,
@@ -1135,7 +1172,776 @@ export const useLineChart = (
 
   // const [oldPoints, setOldPoints] = useState(points)
 
-  useEffect(() => {
+  const [indexOffset,setIndexOffset] = useState(0)
+  const virtualisationEnabled = props.virtualisationEnabled ?? LineDefaults.virtualisationEnabled
+  const minSizeToEnableVirtualisation = props.minSizeToEnableVirtualisation ?? LineDefaults.minSizeToEnableVirtualisation
+  const batchSize = props.batchSize ?? LineDefaults.batchSize
+  const onEndReachedThreshold = props.onEndReachedThreshold ?? LineDefaults.onEndReachedThreshold
+  const retainPrevCount = props.retainPrevCount ?? LineDefaults.retainPrevCount
+  const retainNextCount = props.retainNextCount ?? LineDefaults.retainNextCount
+  const currentMaxX = useRef(0)
+  const currentMinX = useRef(0)
+
+  const getSvgPathNew = useCallback(() => {
+    if (dataSet) {
+      const pointsArray: string[] = []
+      const arrowPointsArray: string[] = []
+      const fillPointsArray: string[] = []
+      dataSet.map((set, index) => {
+        const setSegments = !interpolateMissingValues
+          ? getLineSegmentsForMissingValues(props.dataSet?.[index].data)
+          : !extrapolateMissingValues
+            ? getLineSegmentsDueToNoExtrapolation(props.dataSet?.[index].data)
+            : set.lineSegments
+        
+        /****************************************************************************************************************************/
+        /*************        Comment relevant only for dataSets & when batching comes into picture (huge dataSet)       ************* 
+         * 
+         *  The intention was to find the maxX and minX among all sets of the data Set for each batch, (as implemented for data, data2 etc)
+         *  but the current implementation finds the maxX and minX for each set individually, which may not be the intended behavior.
+         *  We continued this way because looping over dataSet was already done and we didnt want to change the looping logic.
+         *  Moreover, usually the x values for each set will be same, so it will give correct result.
+         */
+
+        let x
+        let maxX = 0
+        let minX = Infinity
+
+        /****************************************************************************************************************************/
+        if (set.curved ?? props.curved) {
+          const pArray: number[][] = []
+          for (let i = indexOffset; i < Math.min(indexOffset + batchSize, set.data.length); i++) {
+            if (
+              i >= (set.startIndex ?? 0) &&
+              i <= (set.endIndex ?? set.data.length - 1)
+            ) {
+              x = getX(cumulativeSpacingForSet[index], i)
+              maxX = Math.max(maxX, x)
+              minX = Math.min(minX, x)
+              pArray.push([
+                x,
+                set.isSecondary
+                  ? getSecondaryY(set.data[i].value)
+                  : getY(set.data[i].value)
+              ])
+            }
+          }
+          currentMaxX.current = maxX
+          currentMinX.current = minX
+          let xx = svgPath(
+            pArray,
+            set.curveType ?? curveType,
+            set.curvature ?? curvature
+          )
+          pointsArray.push(
+            getCurvePathWithSegments(
+              xx,
+              setSegments, //set.lineSegments,
+              SEGMENT_START,
+              SEGMENT_END,
+              curveType
+            )
+          )
+
+          // For Arrow-
+          if (set.data.length > 1 && (set.showArrow ?? props.showArrows)) {
+            const arrowTipY = pArray[pArray.length - 1][1]
+            const arrowTipX = pArray[pArray.length - 1][0]
+            const y1 = pArray[pArray.length - 2][1]
+            const x1 = pArray[pArray.length - 2][0]
+
+            const arrowPoints = getArrowPoints(
+              arrowTipX,
+              arrowTipY,
+              x1,
+              y1,
+              arrowLengthsFromSet?.[index],
+              arrowWidthsFromSet?.[index],
+              showArrowBasesFromSet?.[index]
+            )
+
+            arrowPointsArray.push(arrowPoints)
+          }
+
+          // For Area charts-
+          if ((set.areaChart ?? areaChart) && set.data.length > 0) {
+            xx = addLeadingAndTrailingPathForAreaFillNew(
+              xx,
+              set.data[0].value,
+              set.data.length
+            )
+            fillPointsArray.push(xx)
+          }
+        } else {
+          let pp = ''
+          for (let i = indexOffset; i < Math.min(indexOffset + batchSize, set.data.length); i++) {
+            if (
+              i >= (set.startIndex ?? 0) &&
+              i <= (set.endIndex ?? set.data.length - 1)
+            ) {
+              x = getX(cumulativeSpacingForSet[index], i)
+              maxX = Math.max(maxX, x)
+              minX = Math.min(minX, x)
+              if (set.stepChart ?? stepChart) {
+                pp += getStepPath(
+                  set.data,
+                  i,
+                  cumulativeSpacingForSet[index],
+                  setSegments,
+                  set.isSecondary
+                )
+              } else {
+                pp += getSegmentPath(
+                  set.data,
+                  i,
+                  setSegments, //set.lineSegments,
+                  set.startIndex ?? 0,
+                  set.endIndex ?? set.data.length - 1,
+                  cumulativeSpacingForSet[index],
+                  set.isSecondary
+                )
+              }
+            }
+          }
+          currentMaxX.current = maxX
+          currentMinX.current = minX
+          pointsArray.push(pp.replace('L', 'M'))
+
+          // For Arrow-
+          if (set.data.length > 1 && (set.showArrow ?? props.showArrows)) {
+            const ppArray = pp.trim().split(' ')
+            const arrowTipY = parseInt(ppArray[ppArray.length - 1])
+            const arrowTipX = parseInt(
+              ppArray[ppArray.length - 2].replace('L', '')
+            )
+            const y1 = parseInt(ppArray[ppArray.length - 3])
+            const x1 = parseInt(ppArray[ppArray.length - 4].replace('L', ''))
+
+            const arrowPoints = getArrowPoints(
+              arrowTipX,
+              arrowTipY,
+              x1,
+              y1,
+              arrowLengthsFromSet?.[index],
+              arrowWidthsFromSet?.[index],
+              showArrowBasesFromSet?.[index]
+            )
+
+            arrowPointsArray.push(arrowPoints)
+          }
+
+          // For Area charts-
+          if ((set.areaChart ?? areaChart) && set.data.length > 0) {
+            let ppp = 'L' + (initialSpacing + spacing * indexOffset) + ' ' + heightUptoXaxis + ' '
+            ppp += pp
+            ppp +=
+              'L' +
+              (initialSpacing + spacing * (Math.min(indexOffset + batchSize, set.data.length) - 1)) +
+              ' ' +
+              heightUptoXaxis
+            ppp += ' L' + (initialSpacing + spacing * indexOffset) + ' ' + heightUptoXaxis + ' '
+            fillPointsArray.push(ppp.replace('L', 'M'))
+          }
+        }
+
+        return null
+      })
+
+      setPointsFromSet(pointsArray)
+      setArrowPointsFromSet(arrowPointsArray)
+      setFillPointsFromSet(fillPointsArray)
+    } else {
+      let pp = ''
+      let pp2 = ''
+      let pp3 = ''
+      let pp4 = ''
+      let pp5 = ''
+      let x
+      let maxX = 0
+      let minX = Infinity
+      if (!props.curved) {
+        for (let i = indexOffset; i < Math.min(indexOffset + batchSize, lengthOfLongestDataArray); i++) {
+          if (i >= startIndex1 && i <= endIndex1) {
+            x = getX(cumulativeSpacing1, i)
+            maxX = Math.max(maxX, x)
+            minX = Math.min(minX, x)
+            if (stepChart ?? stepChart1) {
+              pp += getStepPath(data, i, cumulativeSpacing1, lineSegments)
+            } else {
+              pp += getSegmentPath(
+                data,
+                i,
+                lineSegments,
+                startIndex1,
+                endIndex1,
+                cumulativeSpacing1
+              )
+            }
+          }
+          if (data2.length > 0 && i >= startIndex2 && i <= endIndex2) {
+            x = getX(cumulativeSpacing2, i)
+            maxX = Math.max(maxX, x)
+            minX = Math.min(minX, x)
+            if (stepChart ?? stepChart2) {
+              pp2 += getStepPath(data2, i, cumulativeSpacing2, lineSegments2)
+            } else {
+              pp2 += getSegmentPath(
+                data2,
+                i,
+                lineSegments2,
+                startIndex2,
+                endIndex2,
+                cumulativeSpacing2
+              )
+            }
+          }
+          if (data3.length > 0 && i >= startIndex3 && i <= endIndex3) {
+            x = getX(cumulativeSpacing3, i)
+            maxX = Math.max(maxX, x)
+            minX = Math.min(minX, x)
+            if (stepChart ?? stepChart3) {
+              pp3 += getStepPath(data3, i, cumulativeSpacing3, lineSegments3)
+            } else {
+              pp3 += getSegmentPath(
+                data3,
+                i,
+                lineSegments3,
+                startIndex3,
+                endIndex3,
+                cumulativeSpacing3
+              )
+            }
+          }
+          if (data4.length > 0 && i >= startIndex4 && i <= endIndex4) {
+            x = getX(cumulativeSpacing4, i)
+            maxX = Math.max(maxX, x)
+            minX = Math.min(minX, x)
+            if (stepChart ?? stepChart4) {
+              pp4 += getStepPath(data4, i, cumulativeSpacing4, lineSegments4)
+            } else {
+              pp4 += getSegmentPath(
+                data4,
+                i,
+                lineSegments4,
+                startIndex4,
+                endIndex4,
+                cumulativeSpacing4
+              )
+            }
+          }
+          if (data5.length > 0 && i >= startIndex5 && i <= endIndex5) {
+            x = getX(cumulativeSpacing5, i)
+            maxX = Math.max(maxX, x)
+            minX = Math.min(minX, x)
+            if (stepChart ?? stepChart5) {
+              pp5 += getStepPath(data5, i, cumulativeSpacing5, lineSegments5)
+            } else {
+              pp5 += getSegmentPath(
+                data5,
+                i,
+                lineSegments5,
+                startIndex5,
+                endIndex5,
+                cumulativeSpacing5
+              )
+            }
+          }
+        }
+
+        currentMaxX.current = maxX
+        currentMinX.current = minX
+
+        setPoints2(pp2.replace('L', 'M'))
+        setPoints3(pp3.replace('L', 'M'))
+        setPoints4(pp4.replace('L', 'M'))
+        setPoints5(pp5.replace('L', 'M'))
+
+        // if (animateOnDataChange) {
+        //   setOldPoints(points)
+        // }
+
+        setPoints(pp.replace('L', 'M'))
+
+        if (data.length > 1 && (props.showArrow1 ?? props.showArrows)) {
+          const ppArray = pp.trim().split(' ')
+          const arrowTipY = parseInt(ppArray[ppArray.length - 1])
+          const arrowTipX = parseInt(
+            ppArray[ppArray.length - 2].replace('L', '')
+          )
+          const y1 = parseInt(ppArray[ppArray.length - 3])
+          const x1 = parseInt(ppArray[ppArray.length - 4].replace('L', ''))
+
+          const arrowPoints = getArrowPoints(
+            arrowTipX,
+            arrowTipY,
+            x1,
+            y1,
+            arrowLength1,
+            arrowWidth1,
+            showArrowBase1
+          )
+
+          setArrow1Points(arrowPoints)
+        }
+
+        if (data2.length > 1 && (props.showArrow2 ?? props.showArrows)) {
+          const ppArray = pp2.trim().split(' ')
+          const arrowTipY = parseInt(ppArray[ppArray.length - 1])
+          const arrowTipX = parseInt(
+            ppArray[ppArray.length - 2].replace('L', '')
+          )
+          const y1 = parseInt(ppArray[ppArray.length - 3])
+          const x1 = parseInt(ppArray[ppArray.length - 4].replace('L', ''))
+
+          const arrowPoints = getArrowPoints(
+            arrowTipX,
+            arrowTipY,
+            x1,
+            y1,
+            arrowLength2,
+            arrowWidth2,
+            showArrowBase2
+          )
+
+          setArrow2Points(arrowPoints)
+        }
+
+        if (data3.length > 1 && (props.showArrow3 ?? props.showArrows)) {
+          const ppArray = pp3.trim().split(' ')
+          const arrowTipY = parseInt(ppArray[ppArray.length - 1])
+          const arrowTipX = parseInt(
+            ppArray[ppArray.length - 2].replace('L', '')
+          )
+          const y1 = parseInt(ppArray[ppArray.length - 3])
+          const x1 = parseInt(ppArray[ppArray.length - 4].replace('L', ''))
+
+          const arrowPoints = getArrowPoints(
+            arrowTipX,
+            arrowTipY,
+            x1,
+            y1,
+            arrowLength3,
+            arrowWidth3,
+            showArrowBase3
+          )
+
+          setArrow3Points(arrowPoints)
+        }
+
+        if (data4.length > 1 && (props.showArrow4 ?? props.showArrows)) {
+          const ppArray = pp4.trim().split(' ')
+          const arrowTipY = parseInt(ppArray[ppArray.length - 1])
+          const arrowTipX = parseInt(
+            ppArray[ppArray.length - 2].replace('L', '')
+          )
+          const y1 = parseInt(ppArray[ppArray.length - 3])
+          const x1 = parseInt(ppArray[ppArray.length - 4].replace('L', ''))
+
+          const arrowPoints = getArrowPoints(
+            arrowTipX,
+            arrowTipY,
+            x1,
+            y1,
+            arrowLength4,
+            arrowWidth4,
+            showArrowBase4
+          )
+
+          setArrow4Points(arrowPoints)
+        }
+
+        if (data5.length > 1 && (props.showArrow5 ?? props.showArrows)) {
+          const ppArray = pp5.trim().split(' ')
+          const arrowTipY = parseInt(ppArray[ppArray.length - 1])
+          const arrowTipX = parseInt(
+            ppArray[ppArray.length - 2].replace('L', '')
+          )
+          const y1 = parseInt(ppArray[ppArray.length - 3])
+          const x1 = parseInt(ppArray[ppArray.length - 4].replace('L', ''))
+
+          const arrowPoints = getArrowPoints(
+            arrowTipX,
+            arrowTipY,
+            x1,
+            y1,
+            arrowLength5,
+            arrowWidth5,
+            showArrowBase5
+          )
+
+          setArrow5Points(arrowPoints)
+        }
+
+        /** *************************          For Area Charts          *************************/
+        if (atLeastOneAreaChart) {
+          let ppp = ''
+          let ppp2 = ''
+          let ppp3 = ''
+          let ppp4 = ''
+          let ppp5 = ''
+
+          if ((areaChart1 ?? areaChart) && data.length > 0) {
+            ppp = 'L' + (initialSpacing + spacing * indexOffset) + ' ' + heightUptoXaxis + ' '
+            ppp += pp
+            ppp +=
+              'L' +
+              (initialSpacing + spacing * (Math.min(indexOffset + batchSize, data.length) - 1)) +
+              ' ' +
+              heightUptoXaxis
+            ppp += ' L' + (initialSpacing + spacing * indexOffset) + ' ' + heightUptoXaxis + ' '
+            setFillPoints(ppp.replace('L', 'M'))
+          }
+
+          if ((areaChart2 ?? areaChart) && data2.length > 0) {
+            ppp2 = 'L' + initialSpacing + ' ' + heightUptoXaxis + ' '
+            ppp2 += pp2
+            ppp2 +=
+              'L' +
+              (initialSpacing + spacing * (Math.min(indexOffset + batchSize, data.length) - 1)) +
+              ' ' +
+              heightUptoXaxis
+            ppp2 += ' L' + (initialSpacing + spacing * indexOffset) + ' ' + heightUptoXaxis + ' '
+            setFillPoints2(ppp2.replace('L', 'M'))
+          }
+
+          if ((areaChart3 ?? areaChart) && data3.length > 0) {
+            ppp3 = 'L' + initialSpacing + ' ' + heightUptoXaxis + ' '
+            ppp3 += pp3
+            ppp3 +=
+              'L' +
+              (initialSpacing + spacing * (Math.min(indexOffset + batchSize, data.length) - 1)) +
+              ' ' +
+              heightUptoXaxis
+            ppp3 += ' L' + (initialSpacing + spacing * indexOffset) + ' ' + heightUptoXaxis + ' '
+            setFillPoints3(ppp3.replace('L', 'M'))
+          }
+          if ((areaChart4 ?? areaChart) && data4.length > 0) {
+            ppp4 = 'L' + initialSpacing + ' ' + heightUptoXaxis + ' '
+            ppp4 += pp4
+            ppp4 +=
+              'L' +
+              (initialSpacing + spacing * (Math.min(indexOffset + batchSize, data.length) - 1)) +
+              ' ' +
+              heightUptoXaxis
+            ppp4 += ' L' + (initialSpacing + spacing * indexOffset) + ' ' + heightUptoXaxis + ' '
+            setFillPoints4(ppp4.replace('L', 'M'))
+          }
+
+          if ((areaChart5 ?? areaChart) && data5.length > 0) {
+            ppp5 = 'L' + initialSpacing + ' ' + heightUptoXaxis + ' '
+            ppp5 += pp5
+            ppp5 +=
+              'L' +
+              (initialSpacing + spacing * (Math.min(indexOffset + batchSize, data.length) - 1)) +
+              ' ' +
+              heightUptoXaxis
+            ppp5 += ' L' + (initialSpacing + spacing * indexOffset) + ' ' + heightUptoXaxis + ' '
+            setFillPoints5(ppp5.replace('L', 'M'))
+          }
+        }
+
+        /*************************************************************************************/
+      } else {
+        const p1Array: number[][] = []
+        const p2Array: number[][] = []
+        const p3Array: number[][] = []
+        const p4Array: number[][] = []
+        const p5Array: number[][] = []
+        let x
+        let maxX = 0
+        let minX = Infinity
+        for (let i = indexOffset; i < Math.min(indexOffset + batchSize, lengthOfLongestDataArray); i++) {
+          if (i >= startIndex1 && i <= endIndex1) {
+            x = getX(cumulativeSpacing1, i)
+            maxX = Math.max(maxX, x)
+            minX = Math.min(minX, x)
+            p1Array.push([x, getY(data[i].value)])
+          }
+          if (data2.length > 0 && i >= startIndex2 && i <= endIndex2) {
+            x = getX(cumulativeSpacing2, i)
+            maxX = Math.max(maxX, x)
+            minX = Math.min(minX, x)
+            p2Array.push([x, getY(data2[i].value)])
+          }
+          if (data3.length > 0 && i >= startIndex3 && i <= endIndex3) {
+            x = getX(cumulativeSpacing3, i)
+            maxX = Math.max(maxX, x)
+            minX = Math.min(minX, x)
+            p3Array.push([x, getY(data3[i].value)])
+          }
+          if (data4.length > 0 && i >= startIndex4 && i <= endIndex4) {
+            x = getX(cumulativeSpacing4, i)
+            maxX = Math.max(maxX, x)
+            minX = Math.min(minX, x)
+            p4Array.push([x, getY(data4[i].value)])
+          }
+          if (data5.length > 0 && i >= startIndex5 && i <= endIndex5) {
+            x = getX(cumulativeSpacing5, i)
+            maxX = Math.max(maxX, x)
+            minX = Math.min(minX, x)
+            p5Array.push([x, getY(data5[i].value)])
+          }
+        }
+
+        let xx = svgPath(p1Array, curveType, curvature)
+        let xx2 = svgPath(p2Array, curveType, curvature)
+        let xx3 = svgPath(p3Array, curveType, curvature)
+        let xx4 = svgPath(p4Array, curveType, curvature)
+        let xx5 = svgPath(p5Array, curveType, curvature)
+
+        currentMaxX.current = maxX
+        currentMinX.current = minX
+
+        setPoints(
+          getCurvePathWithSegments(
+            xx,
+            lineSegments,
+            SEGMENT_START,
+            SEGMENT_END,
+            curveType
+          )
+        )
+        setPoints2(
+          getCurvePathWithSegments(
+            xx2,
+            lineSegments2,
+            SEGMENT_START,
+            SEGMENT_END,
+            curveType
+          )
+        )
+        setPoints3(
+          getCurvePathWithSegments(
+            xx3,
+            lineSegments3,
+            SEGMENT_START,
+            SEGMENT_END,
+            curveType
+          )
+        )
+        setPoints4(
+          getCurvePathWithSegments(
+            xx4,
+            lineSegments4,
+            SEGMENT_START,
+            SEGMENT_END,
+            curveType
+          )
+        )
+        setPoints5(
+          getCurvePathWithSegments(
+            xx5,
+            lineSegments5,
+            SEGMENT_START,
+            SEGMENT_END,
+            curveType
+          )
+        )
+
+        if (data.length > 1 && (props.showArrow1 ?? props.showArrows)) {
+          const arrowTipY = p1Array[p1Array.length - 1][1]
+          const arrowTipX = p1Array[p1Array.length - 1][0]
+          const y1 = p1Array[p1Array.length - 2][1]
+          const x1 = p1Array[p1Array.length - 2][0]
+
+          const arrowPoints = getArrowPoints(
+            arrowTipX,
+            arrowTipY,
+            x1,
+            y1,
+            arrowLength1,
+            arrowWidth1,
+            showArrowBase1
+          )
+
+          setArrow1Points(arrowPoints)
+        }
+
+        if (data2.length > 1 && (props.showArrow2 ?? props.showArrows)) {
+          const arrowTipY = p2Array[p2Array.length - 1][1]
+          const arrowTipX = p2Array[p2Array.length - 1][0]
+          const y1 = p2Array[p2Array.length - 2][1]
+          const x1 = p2Array[p2Array.length - 2][0]
+
+          const arrowPoints = getArrowPoints(
+            arrowTipX,
+            arrowTipY,
+            x1,
+            y1,
+            arrowLength2,
+            arrowWidth2,
+            showArrowBase2
+          )
+
+          setArrow2Points(arrowPoints)
+        }
+
+        if (data3.length > 1 && (props.showArrow3 ?? props.showArrows)) {
+          const arrowTipY = p3Array[p3Array.length - 1][1]
+          const arrowTipX = p3Array[p3Array.length - 1][0]
+          const y1 = p3Array[p3Array.length - 2][1]
+          const x1 = p3Array[p3Array.length - 2][0]
+
+          const arrowPoints = getArrowPoints(
+            arrowTipX,
+            arrowTipY,
+            x1,
+            y1,
+            arrowLength3,
+            arrowWidth3,
+            showArrowBase3
+          )
+
+          setArrow3Points(arrowPoints)
+        }
+
+        if (data4.length > 1 && (props.showArrow4 ?? props.showArrows)) {
+          const arrowTipY = p4Array[p4Array.length - 1][1]
+          const arrowTipX = p4Array[p4Array.length - 1][0]
+          const y1 = p4Array[p4Array.length - 2][1]
+          const x1 = p4Array[p4Array.length - 2][0]
+
+          const arrowPoints = getArrowPoints(
+            arrowTipX,
+            arrowTipY,
+            x1,
+            y1,
+            arrowLength4,
+            arrowWidth4,
+            showArrowBase4
+          )
+
+          setArrow2Points(arrowPoints)
+        }
+
+        if (data5.length > 1 && (props.showArrow5 ?? props.showArrows)) {
+          const arrowTipY = p5Array[p5Array.length - 1][1]
+          const arrowTipX = p5Array[p5Array.length - 1][0]
+          const y1 = p5Array[p5Array.length - 2][1]
+          const x1 = p5Array[p5Array.length - 2][0]
+
+          const arrowPoints = getArrowPoints(
+            arrowTipX,
+            arrowTipY,
+            x1,
+            y1,
+            arrowLength5,
+            arrowWidth5,
+            showArrowBase5
+          )
+
+          setArrow2Points(arrowPoints)
+        }
+
+        /** *************************          For Area Charts          *************************/
+
+        if (atLeastOneAreaChart) {
+          if ((areaChart1 ?? areaChart) && data.length > 0) {
+            xx = addLeadingAndTrailingPathForAreaFillNew(
+              xx,
+              data[indexOffset].value,
+              Math.min(indexOffset + batchSize, data.length)
+            )
+            setFillPoints(xx)
+          }
+
+          if ((areaChart2 ?? areaChart) && data2.length > 0) {
+            xx2 = addLeadingAndTrailingPathForAreaFillNew(
+              xx2,
+              data2[indexOffset].value,
+              Math.min(indexOffset + batchSize, data2.length)
+            )
+            setFillPoints2(xx2)
+          }
+
+          if ((areaChart3 ?? areaChart) && data3.length > 0) {
+            xx3 = addLeadingAndTrailingPathForAreaFillNew(
+              xx3,
+              data3[indexOffset].value,
+              Math.min(indexOffset + batchSize, data3.length)
+            )
+            setFillPoints3(xx3)
+          }
+
+          if ((areaChart4 ?? areaChart) && data4.length > 0) {
+            xx4 = addLeadingAndTrailingPathForAreaFillNew(
+              xx4,
+              data4[indexOffset].value,
+              Math.min(indexOffset + batchSize, data4.length)
+            )
+            setFillPoints4(xx4)
+          }
+
+          if ((areaChart5 ?? areaChart) && data5.length > 0) {
+            xx5 = addLeadingAndTrailingPathForAreaFillNew(
+              xx5,
+              data5[indexOffset].value,
+              Math.min(indexOffset + batchSize, data5.length)
+            )
+            setFillPoints5(xx5)
+          }
+        }
+
+        /*************************************************************************************/
+      }
+    }
+  }, [
+    animateOnDataChange,
+    areaChart,
+    areaChart1,
+    areaChart2,
+    containerHeight,
+    data,
+    data2,
+    data3,
+    data4,
+    data5,
+    // data0,
+    dataPointsWidth1,
+    dataPointsWidth2,
+    dataPointsWidth3,
+    dataPointsWidth4,
+    dataPointsWidth5,
+    initialSpacing,
+    maxValue,
+    props.curved,
+    spacing,
+    xAxisThickness,
+    startIndex1,
+    endIndex1,
+    startIndex2,
+    endIndex2,
+    startIndex3,
+    endIndex3,
+    startIndex4,
+    endIndex4,
+    startIndex5,
+    endIndex5,
+    arrowLength1,
+    arrowWidth1,
+    showArrowBase1,
+    props.showArrow1,
+    props.showArrows,
+    props.showArrow2,
+    props.showArrow3,
+    props.showArrow4,
+    props.showArrow5,
+    arrowLength2,
+    arrowWidth2,
+    showArrowBase2,
+    arrowLength3,
+    arrowWidth3,
+    showArrowBase3,
+    arrowLength4,
+    arrowWidth4,
+    showArrowBase4,
+    arrowLength5,
+    arrowWidth5,
+    showArrowBase5,
+    indexOffset,
+  ])
+
+  const getSvgPathOld = useCallback(() => {
     if (dataSet) {
       const pointsArray: string[] = []
       const arrowPointsArray: string[] = []
@@ -1770,6 +2576,68 @@ export const useLineChart = (
         /*************************************************************************************/
       }
     }
+  },[
+    animateOnDataChange,
+    areaChart,
+    areaChart1,
+    areaChart2,
+    containerHeight,
+    data,
+    data2,
+    data3,
+    data4,
+    data5,
+    // data0,
+    dataPointsWidth1,
+    dataPointsWidth2,
+    dataPointsWidth3,
+    dataPointsWidth4,
+    dataPointsWidth5,
+    initialSpacing,
+    maxValue,
+    props.curved,
+    spacing,
+    xAxisThickness,
+    startIndex1,
+    endIndex1,
+    startIndex2,
+    endIndex2,
+    startIndex3,
+    endIndex3,
+    startIndex4,
+    endIndex4,
+    startIndex5,
+    endIndex5,
+    arrowLength1,
+    arrowWidth1,
+    showArrowBase1,
+    props.showArrow1,
+    props.showArrows,
+    props.showArrow2,
+    props.showArrow3,
+    props.showArrow4,
+    props.showArrow5,
+    arrowLength2,
+    arrowWidth2,
+    showArrowBase2,
+    arrowLength3,
+    arrowWidth3,
+    showArrowBase3,
+    arrowLength4,
+    arrowWidth4,
+    showArrowBase4,
+    arrowLength5,
+    arrowWidth5,
+    showArrowBase5,
+  ])
+
+  useEffect(() => {
+    if(maxDataLength >= minSizeToEnableVirtualisation) {
+      getSvgPathNew()
+    }
+    else {
+      getSvgPathOld()
+    }
   }, [
     animateOnDataChange,
     areaChart,
@@ -1822,7 +2690,9 @@ export const useLineChart = (
     showArrowBase4,
     arrowLength5,
     arrowWidth5,
-    showArrowBase5
+    showArrowBase5,
+    indexOffset,
+    maxDataLength,
   ])
 
   useEffect(() => {
@@ -1961,6 +2831,9 @@ export const useLineChart = (
     secondaryRoundToDigits
   )
 
+  const yAxisThickness =
+    axesAndRulesProps.yAxisThickness ?? AxesAndRulesDefaults.yAxisThickness
+
   const { noOfSectionsBelowXAxis: secondaryNoOfSectionsBelowXAxis } =
     axesAndRulesProps.secondaryYAxisConfig
   const fourthQuadrantHeight =
@@ -1979,10 +2852,10 @@ export const useLineChart = (
     if (containsNegativeValue && value < 0 && stepValue !== negativeStepValue) {
       return (
         extendedContainerHeight +
-        (value * fourthQuadrantHeight) / mostNegativeValueOnYAxis
+        round2Pts((value * fourthQuadrantHeight) / mostNegativeValueOnYAxis)
       )
     }
-    return extendedContainerHeight - (value * containerHeight) / maxValue
+    return extendedContainerHeight - round2Pts((value * containerHeight) / maxValue)
   }
 
   const showXAxisIndices =
@@ -2334,6 +3207,7 @@ export const useLineChart = (
     negativeStepHeight: stepHeight,
     labelsExtraHeight,
     yAxisLabelWidth,
+    yAxisThickness,
     horizontal,
     rtl: false,
     shiftX: 0,
@@ -2835,6 +3709,18 @@ export const useLineChart = (
     pointerItemLocal,
     allowFontScaling,
     disableForeignObject,
-    doAllPointsHaveX
+    doAllPointsHaveX,
+    maxDataLength,
+    indexOffset,
+    setIndexOffset,
+    virtualisationEnabled,
+    minSizeToEnableVirtualisation,
+    batchSize,
+    onEndReachedThreshold,
+    retainPrevCount,
+    retainNextCount,
+    currentMaxX,
+    currentMinX,
+    yAxisThickness
   }
 }

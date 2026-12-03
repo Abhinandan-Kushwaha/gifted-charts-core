@@ -321,6 +321,7 @@ export interface BarAndLineChartsWrapperTypes {
   negativeStepHeight: number
   labelsExtraHeight: number
   yAxisLabelWidth: number
+  yAxisThickness: number
   floatingYAxisLabels?: boolean
   allowFontScaling: boolean
   horizontal: boolean
@@ -360,6 +361,7 @@ export interface BarAndLineChartsWrapperTypes {
   remainingScrollViewProps?: any
 
   width: number | undefined
+  parentWidth?: number
   horizSections: HorizSectionsType
   endSpacing: number
   horizontalRulesStyle: any
@@ -404,6 +406,11 @@ export interface BarAndLineChartsWrapperTypes {
   disableForeignObject: boolean
   alignVerticalLinesWithXValues?: boolean
   principalCumulativeSpacing: number[]
+  indexOffset?: number
+  batchSize?: number
+  renderLabelContent?: any
+  renderPointerCanvas?: any
+  currentScrollX?: any
 }
 
 export interface HorizontalStripConfig {

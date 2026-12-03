@@ -458,6 +458,8 @@ export const useLineChartBiColor = (
   const extraWidthDueToDataPoint = props.hideDataPoints
     ? 0
     : (dataPointsRadius ?? dataPointsWidth)
+  const yAxisThickness =
+    props.yAxisThickness ?? AxesAndRulesDefaults.yAxisThickness
 
   const barAndLineChartsWrapperProps: BarAndLineChartsWrapperTypes = {
     chartType: chartTypes.LINE_BI_COLOR,
@@ -467,6 +469,7 @@ export const useLineChartBiColor = (
     negativeStepHeight: stepHeight,
     labelsExtraHeight,
     yAxisLabelWidth,
+    yAxisThickness,
     horizontal,
     rtl: false,
     shiftX: 0,
