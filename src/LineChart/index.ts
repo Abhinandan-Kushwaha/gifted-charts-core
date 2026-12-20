@@ -815,6 +815,9 @@ export const useLineChart = (
     getMaxValue(props.maxValue, props.stepValue, noOfSections, maxItem) || 10
 
   const mostNegativeValue = props.mostNegativeValue ?? minItem
+  const stepHeight = props.stepHeight ?? containerHeight / noOfSections
+  const stepValue = props.stepValue ?? maxValue / noOfSections
+  const negativeStepValue = Math.abs(props.negativeStepValue ?? 0) || stepValue
 
   const overflowTop =
     (props.overflowTop ?? props.secondaryXAxis)
@@ -1789,6 +1792,9 @@ export const useLineChart = (
     dataPointsWidth5,
     initialSpacing,
     maxValue,
+    stepHeight,
+    stepValue,
+    negativeStepValue,
     props.curved,
     spacing,
     xAxisThickness,
@@ -1939,13 +1945,9 @@ export const useLineChart = (
 
   const gradientDirection = props.gradientDirection ?? 'vertical'
   const horizSections = [{ value: '0' }]
-  const stepHeight = props.stepHeight ?? containerHeight / noOfSections
-  const stepValue = props.stepValue ?? maxValue / noOfSections
   const noOfSectionsBelowXAxis =
     props.noOfSectionsBelowXAxis ??
-    Math.round(Math.ceil(-mostNegativeValue / stepValue))
-
-  const negativeStepValue = props.negativeStepValue ?? stepValue
+    Math.ceil(-mostNegativeValue / negativeStepValue)
 
   const axesAndRulesProps = getAxesAndRulesProps(
     props,
@@ -1970,17 +1972,12 @@ export const useLineChart = (
   const containerHeightIncludingBelowXAxis =
     extendedContainerHeight + fourthQuadrantHeight
 
-  const mostNegativeValueOnYAxis = negativeStepValue * noOfSectionsBelowXAxis
-
   const getX = (spacingArray: number[], index: number): number =>
     initialSpacing + (doAllPointsHaveX ? spacingArray[index] : (index ? spacingArray[index - 1] : 0))
 
   const getY = (value: number): number => {
-    if (containsNegativeValue && value < 0 && stepValue !== negativeStepValue) {
-      return (
-        extendedContainerHeight +
-        (value * fourthQuadrantHeight) / mostNegativeValueOnYAxis
-      )
+    if (value < 0 && stepValue !== negativeStepValue) {
+      return extendedContainerHeight - (value * stepHeight) / negativeStepValue
     }
     return extendedContainerHeight - (value * containerHeight) / maxValue
   }
